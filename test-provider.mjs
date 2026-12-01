@@ -6,7 +6,7 @@ const ctx = {
   web: { registerSearchProvider: (p) => { provider = p; return () => {} } },
   effect: (fn) => { fn() },
 }
-plugin.apply(ctx, { engines: ['bing', 'baidu'], maxResults: 6, timeoutMs: 20000, verbose: true })
+plugin.apply(ctx, { engines: ['bing_rss', 'bing', 'baidu'], maxResults: 6, timeoutMs: 20000, verbose: true })
 
 if (!provider) { console.error('provider 未注册'); process.exit(1) }
 
