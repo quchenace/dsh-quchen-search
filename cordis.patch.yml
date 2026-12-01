@@ -6,8 +6,8 @@
     - id: quchen-search
       name: dsh-quchen-search
       config:
-        # 搜索引擎优先级：bing 更干净，baidu 中文命中更好
-        engines: ['bing', 'baidu']
+        # 搜索引擎优先级：rss 最稳（结构固定、有真实 URL），html 兜底，百度最后
+        engines: ['bing_rss', 'bing', 'baidu']
         # 单次搜索默认返回条数
         maxResults: 8
         # 单引擎超时（毫秒）
