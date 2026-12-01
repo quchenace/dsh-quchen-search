@@ -54,6 +54,48 @@ function unwrapBingUrl(url) {
 
 /* ------------------------------ 解析器 ------------------------------ */
 
+/**
+ * Bing RSS 解析（首选通道）。
+ * RSS 是最稳的：结构固定、有真实 URL、带摘要和发布时间，且不依赖页面的 CSS 类名。
+ * 返回 XML 里 <item> 的集合，字段映射到 seam 的 sources。
+ */
+function parseBingRss(xml, limit) {
+  const out = []
+  for (const block of xml.split(/<item>/).slice(1)) {
+    const title = extractTag(block, 'title')
+    const link = extractTag(block, 'link')
+    if (!link || !/^https?:\/\//i.test(link)) continue
+    const description = extractTag(block, 'description')
+    const pubDate = extractTag(block, 'pubDate')
+    const publishedAt = pubDate ? toIso(pubDate) : undefined
+    out.push({
+      url: link,
+      title: title || link,
+      snippet: description.slice(0, 400),
+      ...publishedAt ? { publishedAt } : {},
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/** 取 XML 标签内容，兼容 CDATA 与实体。 */
+function extractTag(block, tag) {
+  const re = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i')
+  const m = re.exec(block)
+  if (!m) return ''
+  return decodeEntities(
+    m[1].replace(/^<![CDATA[\s\S]*?]]>$/, (s) => s.replace(/^<![CDATA[|]]>$/g, ''))
+      .replace(/<![CDATA[|]]>/g, ''),
+  ).replace(/\s+/g, ' ').trim()
+}
+
+/** RSS 的 RFC-822 时间 → ISO-8601；解析失败就不带这个字段（宁缺勿造）。 */
+function toIso(raw) {
+  const t = Date.parse(raw)
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined
+}
+
 function parseBing(html, limit) {
   const out = []
   for (const block of html.split(/<li class="b_algo"/).slice(1)) {
@@ -106,20 +148,28 @@ function parseGeneric(html, limit) {
 /* ------------------------------ 引擎表 ------------------------------ */
 
 const ENGINES = {
+  // 首选：RSS 通道，结构固定、有真实 URL、带摘要与时间，最不容易被页面改版打挂
+  bing_rss: {
+    label: 'Bing RSS',
+    url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=20`,
+    accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    parse: parseBingRss,
+    format: 'xml',
+  },
   bing: {
     label: 'Bing',
     url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=zh-CN`,
+    parse: parseBing,
+  },
+  bing_global: {
+    label: 'Bing Global',
+    url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en`,
     parse: parseBing,
   },
   baidu: {
     label: '百度',
     url: (q) => `https://www.baidu.com/s?wd=${encodeURIComponent(q)}&rn=10`,
     parse: parseBaidu,
-  },
-  bing_global: {
-    label: 'Bing Global',
-    url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en`,
-    parse: parseBing,
   },
   baidu_mobile: {
     label: '百度移动版',
@@ -128,7 +178,7 @@ const ENGINES = {
   },
 }
 
-async function fetchHtml(url, timeoutMs, signal) {
+async function fetchHtml(url, timeoutMs, signal, accept = 'text/html,application/xhtml+xml') {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort('engine-timeout'), timeoutMs)
   const onAbort = () => controller.abort('client')
@@ -141,7 +191,7 @@ async function fetchHtml(url, timeoutMs, signal) {
       headers: {
         'user-agent': UA,
         'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        accept: 'text/html,application/xhtml+xml',
+        accept,
       },
       signal: controller.signal,
       redirect: 'follow',
@@ -156,7 +206,9 @@ async function fetchHtml(url, timeoutMs, signal) {
 /* ------------------------------ 插件本体 ------------------------------ */
 
 export function apply(ctx, config = {}) {
-  const engineOrder = Array.isArray(config.engines) && config.engines.length ? config.engines : ['bing', 'baidu']
+  const engineOrder = Array.isArray(config.engines) && config.engines.length
+    ? config.engines
+    : ['bing_rss', 'bing', 'baidu']
   const defaultMax = Number(config.maxResults) || 8
   const timeoutMs = Number(config.timeoutMs) || 20000
   const verbose = config.verbose === true
@@ -184,9 +236,9 @@ export function apply(ctx, config = {}) {
         if (!engine) { attempts.push(`${key} 未定义`); continue }
         if (signal?.aborted) throw new Error('web search 已取消')
         try {
-          const { status, text } = await fetchHtml(engine.url(query), timeoutMs, signal)
+          const { status, text } = await fetchHtml(engine.url(query), timeoutMs, signal, engine.accept)
           let sources = engine.parse(text, limit)
-          if (!sources.length) sources = parseGeneric(text, limit)
+          if (!sources.length && engine.format !== 'xml') sources = parseGeneric(text, limit)
           if (sources.length) {
             if (verbose) console.log(`[quchen-search] ${engine.label} "${query}" → ${sources.length} 条`)
             return { sources: sources.slice(0, limit), truncated: sources.length > limit }
