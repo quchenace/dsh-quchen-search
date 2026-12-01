@@ -1,0 +1,16 @@
+# dsh-quchen-search bundle patch
+# 注册一个免费搜索 provider（id: quchen-free），并把 ctx.web 固定到它上面。
+# 注意：真正的「固定」写在用户 profile 的 cordis.patch.yml 里（- id: web config），
+# 这里只负责把插件挂上。
+- insert:
+    - id: quchen-search
+      name: dsh-quchen-search
+      config:
+        # 搜索引擎优先级：bing 更干净，baidu 中文命中更好
+        engines: ['bing', 'baidu']
+        # 单次搜索默认返回条数
+        maxResults: 8
+        # 单引擎超时（毫秒）
+        timeoutMs: 20000
+        # 是否在日志里打印每次搜索的引擎与条数
+        verbose: false
